@@ -4,3 +4,16 @@ local.properties
 **/build/
 *.iml
 *.jks
+build/
+*/build/
+.DS_Store
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+*.keystore
+keystore.properties
+dist/
+*.p12
+*signing.properties

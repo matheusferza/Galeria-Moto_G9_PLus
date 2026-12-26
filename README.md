@@ -2,7 +2,7 @@
 
 App Android de galeria de fotos e vídeos para o Moto G9 Plus, com organização inspirada na galeria da Samsung e identidade própria.
 
-Status: projeto em fase inicial (ainda sem código).
+Status: versão 1.0.0 implementada em Kotlin e Jetpack Compose. A distribuição do APK está prevista pelas Releases do GitHub.
 
 ## Prompt de desenvolvimento
 
