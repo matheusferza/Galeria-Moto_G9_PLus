@@ -1,0 +1,527 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class,
+    androidx.compose.foundation.ExperimentalFoundationApi::class)
+
+package br.com.lumegaleria.ui
+
+import android.content.IntentSender
+import android.content.Intent
+import android.content.ClipData
+import android.database.ContentObserver
+import android.os.Handler
+import android.os.Looper
+import android.provider.MediaStore
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.paging.compose.collectAsLazyPagingItems
+import br.com.lumegaleria.media.*
+import br.com.lumegaleria.viewmodel.GalleryViewModel
+import coil.compose.AsyncImage
+import coil.decode.VideoFrameDecoder
+import coil.request.ImageRequest
+import kotlinx.coroutines.CancellableContinuation
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
+import kotlinx.coroutines.delay
+
+private enum class Section(val label: String, val glyph: String) {
+    IMAGES("Imagens", "images"), ALBUMS("Álbuns", "albums"),
+    VIDEOS("Vídeos", "video"), FAVORITES("Favoritos", "heart"), RECENT("Recentes", "clock"),
+    SUGGESTIONS("Sugestões", "spark"), LOCATIONS("Localizações", "pin"),
+    SHARED("Álbuns compartilhados", "shared"), TRASH("Lixeira", "trash"), SETTINGS("Configurações", "settings"),
+    SEARCH("Busca", "search")
+}
+private val primarySections = listOf(Section.IMAGES, Section.ALBUMS, Section.FAVORITES)
+private enum class TrashAction { TRASH, RESTORE, DELETE }
+
+@Composable
+fun GalleryHome(accessVersion: Int, requestAccess: () -> Unit, openSettings: () -> Unit,
+    theme: String, setTheme: (String) -> Unit) {
+    val context = LocalContext.current
+    val repository = remember { AlbumRepository(context.applicationContext) }
+    val trashRepository = remember { TrashRepository(context.applicationContext) }
+    val vm: GalleryViewModel = viewModel()
+    val favoriteUris by vm.favoriteUris.collectAsState(initial = emptySet())
+    val scope = rememberCoroutineScope()
+    val snackbar = remember { SnackbarHostState() }
+    var section by remember { mutableStateOf(Section.IMAGES) }
+    var album by remember { mutableStateOf<GalleryAlbum?>(null) }
+    var viewing by remember { mutableStateOf<Int?>(null) }
+    var editing by remember { mutableStateOf<GalleryItem?>(null) }
+    var searchText by remember { mutableStateOf("") }
+    var appliedQuery by remember { mutableStateOf("") }
+    var searchDay by remember { mutableStateOf<Pair<Long, Long>?>(null) }
+    LaunchedEffect(searchText) { delay(300); appliedQuery = searchText.trim() }
+    var menu by remember { mutableStateOf(false) }
+    var create by remember { mutableStateOf(false) }
+    var transfer by remember { mutableStateOf<Boolean?>(null) }
+    var moveOperation by remember { mutableStateOf(false) }
+    var destination by remember { mutableStateOf<AlbumKey?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var revision by remember { mutableIntStateOf(0) }
+    var albums by remember { mutableStateOf<List<GalleryAlbum>>(emptyList()) }
+    var albumError by remember { mutableStateOf(false) }
+    var trashItems by remember { mutableStateOf<List<TrashItem>>(emptyList()) }
+    var trashError by remember { mutableStateOf(false) }
+    val trashSelected = remember { mutableStateMapOf<String, TrashItem>() }
+    var confirmAction by remember { mutableStateOf<TrashAction?>(null) }
+    val selected = remember { mutableStateMapOf<String, GalleryItem>() }
+    var pending by remember { mutableStateOf<CancellableContinuation<Boolean>?>(null) }
+    val consent = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+        pending?.let { if (it.isActive) it.resume(result.resultCode == android.app.Activity.RESULT_OK) }
+        pending = null
+    }
+    val authorize: suspend (IntentSender) -> Boolean = { sender ->
+        suspendCancellableCoroutine { continuation ->
+            pending = continuation
+            continuation.invokeOnCancellation { pending = null }
+            try { consent.launch(IntentSenderRequest.Builder(sender).build()) }
+            catch (_: Exception) { pending = null; if (continuation.isActive) continuation.resume(false) }
+        }
+    }
+    DisposableEffect(context, section, transfer) {
+        val handler = Handler(Looper.getMainLooper())
+        val refresh = Runnable { revision++ }
+        val observer = object : ContentObserver(handler) {
+            override fun onChange(selfChange: Boolean) {
+                handler.removeCallbacks(refresh)
+                handler.postDelayed(refresh, 700)
+            }
+        }
+        val watching = section == Section.ALBUMS || section == Section.TRASH || transfer != null
+        if (watching) context.contentResolver.registerContentObserver(MediaStore.Files.getContentUri("external"), true, observer)
+        onDispose {
+            handler.removeCallbacks(refresh)
+            if (watching) context.contentResolver.unregisterContentObserver(observer)
+        }
+    }
+    LaunchedEffect(section, revision, accessVersion, transfer) {
+        if (section == Section.ALBUMS || transfer != null) {
+            try { albums = repository.albums(); albumError = false }
+            catch (_: Exception) { albumError = true }
+        }
+        if (section == Section.TRASH) {
+            try { trashItems = trashRepository.list(); trashError = false }
+            catch (_: Exception) { trashError = true }
+        }
+    }
+    fun navigate(next: Section) {
+        section = next; album = null; viewing = null; selected.clear(); trashSelected.clear(); menu = false
+        if (next == Section.SEARCH) { searchText = ""; appliedQuery = ""; searchDay = null }
+    }
+    fun executeTrash(action: TrashAction) {
+        if (busy) return
+        val media = selected.values.toList()
+        val discarded = trashSelected.values.toList()
+        busy = true
+        scope.launch {
+            try {
+                val completed = when (action) {
+                    TrashAction.TRASH -> trashRepository.trash(media, authorize)
+                    TrashAction.RESTORE -> trashRepository.restore(discarded, authorize)
+                    TrashAction.DELETE -> trashRepository.deleteForever(discarded, authorize)
+                }
+                if (completed) {
+                    if (action == TrashAction.TRASH) vm.removeFavorites(media)
+                    selected.clear(); trashSelected.clear()
+                }
+                revision++
+                snackbar.showSnackbar(if (completed) "Operação concluída." else "Operação cancelada ou parcialmente concluída.")
+            } catch (_: Exception) {
+                revision++
+                snackbar.showSnackbar("Não foi possível concluir a operação.")
+            } finally { busy = false }
+        }
+    }
+    BackHandler(enabled = viewing == null && (selected.isNotEmpty() || trashSelected.isNotEmpty() || album != null ||
+        section != Section.IMAGES)) {
+        when {
+            selected.isNotEmpty() -> selected.clear()
+            trashSelected.isNotEmpty() -> trashSelected.clear()
+            album != null -> album = null
+            else -> navigate(Section.IMAGES)
+        }
+    }
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().then(if (viewing == null) Modifier.safeDrawingPadding() else Modifier)) {
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                val mediaPage = section == Section.IMAGES || section == Section.VIDEOS || section == Section.FAVORITES ||
+                    section == Section.RECENT || section == Section.SEARCH || (section == Section.ALBUMS && album != null)
+                if (mediaPage) {
+                    val filter = remember(section, album?.key, appliedQuery, searchDay) {
+                        MediaFilter(videosOnly = section == Section.VIDEOS,
+                            sinceMillis = if (section == Section.RECENT) System.currentTimeMillis() - 7L * 86400000 else 0,
+                            album = album?.key, query = if (section == Section.SEARCH) appliedQuery else "",
+                            dayStart = if (section == Section.SEARCH) searchDay?.first ?: 0 else 0,
+                            dayEnd = if (section == Section.SEARCH) searchDay?.second ?: 0 else 0)
+                    }
+                    val flow = remember(filter, section) {
+                        when {
+                            section == Section.FAVORITES -> vm.favorites
+                            filter == MediaFilter() -> vm.items
+                            else -> vm.filtered(filter)
+                        }
+                    }
+                    val items = flow.collectAsLazyPagingItems()
+                    val gridState = key(filter, section) { rememberLazyGridState() }
+                    LaunchedEffect(accessVersion) { if (accessVersion > 1) items.refresh() }
+                    if (editing != null) {
+                        EditorScreen(editing!!, onCancel = { editing = null }, onSaved = {
+                            editing = null; viewing = null; items.refresh()
+                            scope.launch { snackbar.showSnackbar("Cópia salva na pasta Pictures/Lume.") }
+                        })
+                    } else if (viewing != null) {
+                        Viewer(items, viewing!!, onClose = { viewing = null },
+                            isFavorite = { it.uri.toString() in favoriteUris }, onFavorite = {
+                                vm.toggleFavorite(it)
+                                if (section == Section.FAVORITES) viewing = null
+                            }, onEdit = { editing = it })
+                    } else {
+                        Column(Modifier.fillMaxSize()) {
+                            if (section == Section.SEARCH) SearchControls(searchText, { searchText = it }, searchDay,
+                                { searchDay = it }, onBack = { navigate(Section.IMAGES) })
+                            if (section == Section.SEARCH && appliedQuery.isEmpty() && searchDay == null) {
+                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    Text("Pesquise pelo nome, álbum ou data.")
+                                }
+                            } else {
+                                PhotoGrid(items, gridState, album?.name ?: if (section == Section.SEARCH) "Resultados" else section.label,
+                                    selected.keys.toSet(), onOpen = { viewing = it }, onSelect = { item ->
+                                        val key = item.uri.toString()
+                                        if (key in selected) selected.remove(key) else selected[key] = item
+                                    }, requestAccess = requestAccess,
+                                    onBack = if (album != null) ({ album = null; selected.clear() }) else null,
+                                    onSearch = if (section == Section.IMAGES) ({ navigate(Section.SEARCH) }) else null)
+                            }
+                        }
+                    }
+                } else when (section) {
+                    Section.ALBUMS -> AlbumGrid(albums, albumError, onCreate = { create = true },
+                        onRetry = { revision++ }, onOpen = { album = it })
+                    Section.SETTINGS -> SettingsPage(theme, setTheme, requestAccess, openSettings)
+                    Section.TRASH -> TrashPage(trashItems, trashSelected.keys, trashError, onRetry = { revision++ }) { item ->
+                        if (item.key in trashSelected) trashSelected.remove(item.key) else trashSelected[item.key] = item
+                    }
+                    else -> UnavailablePage(section.label)
+                }
+            }
+            if (viewing == null) {
+                if (selected.isNotEmpty()) {
+                    Surface(tonalElevation = 3.dp) {
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("${selected.size} selecionado(s)", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                                TextButton(onClick = { selected.clear() }) { Text("Cancelar") }
+                            }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                                TextButton(onClick = { shareMedia(context, selected.values.toList()); selected.clear() }) { Text("Compartilhar") }
+                                TextButton(onClick = {
+                                val source = selected.values.toList()
+                                if (section == Section.FAVORITES) vm.removeFavorites(source) else vm.addFavorites(source)
+                                selected.clear()
+                            }) { Text(if (section == Section.FAVORITES) "Remover" else "Favoritar") }
+                                TextButton(onClick = { moveOperation = false; transfer = false }) { Text("Copiar") }
+                                TextButton(onClick = { moveOperation = true; transfer = true }) { Text("Mover") }
+                                TextButton(enabled = !busy, onClick = { confirmAction = TrashAction.TRASH }) { Text("Lixeira") }
+                            }
+                        }
+                    }
+                } else if (trashSelected.isNotEmpty()) {
+                    Surface(tonalElevation = 3.dp) {
+                        Row(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(onClick = { trashSelected.clear() }) { Text("Cancelar") }
+                            TextButton(enabled = !busy, onClick = { executeTrash(TrashAction.RESTORE) }) { Text("Restaurar") }
+                            TextButton(enabled = !busy, onClick = { confirmAction = TrashAction.DELETE }) { Text("Excluir de vez") }
+                        }
+                    }
+                } else if (album == null && section != Section.SEARCH) {
+                    BottomNavigation(section, onSection = { navigate(it) }, onMenu = { menu = true })
+                }
+            }
+        }
+        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
+    }
+    confirmAction?.let { action ->
+        AlertDialog(onDismissRequest = { confirmAction = null },
+            title = { Text(if (action == TrashAction.DELETE) "Excluir definitivamente?" else "Mover para a lixeira?") },
+            text = { Text(if (action == TrashAction.DELETE) "Os itens selecionados serão apagados de forma permanente."
+                else "Os itens selecionados poderão ser restaurados por até 30 dias.") },
+            confirmButton = { TextButton(onClick = { confirmAction = null; executeTrash(action) }) { Text("Confirmar") } },
+            dismissButton = { TextButton(onClick = { confirmAction = null }) { Text("Cancelar") } })
+    }
+    if (menu) {
+        ModalBottomSheet(onDismissRequest = { menu = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+            Text("Mais opções", Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+                style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Section.entries.filter { it !in primarySections && it != Section.SEARCH }.chunked(2).forEach { row ->
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                    row.forEach { option ->
+                        Row(Modifier.weight(1f).padding(4.dp).clip(RoundedCornerShape(16.dp)).clickable { navigate(option) }
+                            .padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            GalleryGlyph(option.glyph, MaterialTheme.colorScheme.primary, Modifier.size(24.dp))
+                            Spacer(Modifier.width(10.dp))
+                            Text(option.label, style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+    if (transfer != null) {
+        val move = transfer == true
+        ModalBottomSheet(onDismissRequest = { transfer = null }) {
+            Text(if (move) "Mover para álbum" else "Copiar para álbum", Modifier.padding(20.dp),
+                style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            TextButton(onClick = { transfer = null; create = true }) { Text("Criar álbum") }
+            if (albumError) Text("Não foi possível carregar os álbuns.", Modifier.padding(16.dp))
+            androidx.compose.foundation.lazy.LazyColumn(Modifier.heightIn(max = 480.dp)) {
+                items(albums.size) { index ->
+                    val target = albums[index]
+                    ListItem(headlineContent = { Text(target.name) }, supportingContent = { Text(volumeLabel(target.key.volume)) },
+                        modifier = Modifier.clickable { destination = target.key; transfer = null })
+                }
+            }
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+    if (create) {
+        CreateAlbumDialog(repository.volumes(), onDismiss = { create = false }, onCreate = { name, volume ->
+            try {
+                val key = repository.create(name, volume)
+                revision++; create = false
+                if (selected.isNotEmpty()) destination = key
+                else { section = Section.ALBUMS; album = null }
+            } catch (e: IllegalArgumentException) { scope.launch { snackbar.showSnackbar(e.message ?: "Nome inválido") } }
+        })
+    }
+    val target = destination
+    if (target != null) {
+        AlertDialog(onDismissRequest = { if (!busy) destination = null },
+            title = { Text(if (moveOperation) "Mover mídias?" else "Copiar mídias?") },
+            text = { Text("Destino: ${albumName(target)}\n${selected.size} item(ns). O Android pode solicitar autorização.") },
+            confirmButton = {
+                TextButton(enabled = !busy, onClick = {
+                    val source = selected.values.toList()
+                    busy = true
+                    scope.launch {
+                        try {
+                            val result = repository.transfer(source, target, moveOperation, authorize)
+                            val message = if (result.cancelled) "Operação cancelada."
+                                else "${result.succeeded} concluído(s), ${result.failed} pendente(s). Em transferências entre volumes, cópias podem permanecer se a exclusão for recusada."
+                            selected.clear()
+                            revision++
+                            destination = null
+                            busy = false
+                            snackbar.showSnackbar(message)
+                        } catch (e: Exception) {
+                            busy = false; destination = null
+                            snackbar.showSnackbar("Não foi possível concluir a operação.")
+                        }
+                    }
+                }) { Text(if (busy) "Aguarde…" else "Confirmar") }
+            },
+            dismissButton = { TextButton(enabled = !busy, onClick = { destination = null }) { Text("Cancelar") } })
+    }
+}
+
+@Composable
+private fun BottomNavigation(section: Section, onSection: (Section) -> Unit, onMenu: () -> Unit) {
+    Surface(tonalElevation = 3.dp, color = MaterialTheme.colorScheme.surfaceContainer) {
+        Row(Modifier.fillMaxWidth().height(72.dp), verticalAlignment = Alignment.CenterVertically) {
+            (primarySections.map { Triple(it.label, it.glyph, it == section) } +
+                Triple("Menu", "menu", section !in primarySections)).forEach { (label, glyph, active) ->
+                val item = primarySections.firstOrNull { it.label == label }
+                Column(Modifier.weight(1f).fillMaxHeight().clickable {
+                    if (item == null) onMenu() else onSection(item)
+                },
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                    Box(Modifier.size(width = 56.dp, height = 32.dp)
+                        .background(if (active) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
+                            RoundedCornerShape(20.dp)), contentAlignment = Alignment.Center) {
+                        GalleryGlyph(glyph, if (active) MaterialTheme.colorScheme.onSecondaryContainer
+                            else MaterialTheme.colorScheme.onSurfaceVariant, Modifier.size(24.dp))
+                    }
+                    Spacer(Modifier.height(2.dp))
+                    Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Normal)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AlbumGrid(albums: List<GalleryAlbum>, error: Boolean, onCreate: () -> Unit,
+    onRetry: () -> Unit, onOpen: (GalleryAlbum) -> Unit) {
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text("Álbuns", Modifier.weight(1f), style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
+            IconButton(onClick = onCreate) { Icon(Icons.Default.Add, "Criar álbum") }
+        }
+        if (error) {
+            TextButton(onClick = onRetry) { Text("Falha ao carregar. Tentar novamente") }
+        } else if (albums.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("Nenhum álbum encontrado.") }
+        } else {
+            LazyVerticalGrid(GridCells.Fixed(2), contentPadding = PaddingValues(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                items(albums.size, key = { albums[it].key.volume + ":" + albums[it].key.path }) { index ->
+                    val album = albums[index]
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable { onOpen(album) }) {
+                        val cover = album.cover
+                        Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(16.dp))
+                            .background(MaterialTheme.colorScheme.secondaryContainer), contentAlignment = Alignment.Center) {
+                            if (cover == null) GalleryGlyph("albums", MaterialTheme.colorScheme.primary, Modifier.size(40.dp))
+                            else {
+                                val context = LocalContext.current
+                                val request = remember(cover.uri) {
+                                    ImageRequest.Builder(context).data(cover.uri).apply {
+                                        if (cover.isVideo) decoderFactory(VideoFrameDecoder.Factory())
+                                    }.build()
+                                }
+                                AsyncImage(request, cover.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                            }
+                        }
+                        Text(album.name, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("${album.count} item(ns) · ${volumeLabel(album.key.volume)}",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CreateAlbumDialog(volumes: List<String>, onDismiss: () -> Unit, onCreate: (String, String) -> Unit) {
+    var name by remember { mutableStateOf("") }
+    var volume by remember { mutableStateOf(volumes.firstOrNull() ?: "external_primary") }
+    AlertDialog(onDismissRequest = onDismiss, title = { Text("Criar álbum") },
+        text = {
+            Column {
+                OutlinedTextField(name, { name = it }, label = { Text("Nome do álbum") }, singleLine = true)
+                Spacer(Modifier.height(12.dp))
+                Text("Armazenamento", style = MaterialTheme.typography.labelLarge)
+                volumes.forEach { value ->
+                    Row(Modifier.fillMaxWidth().clickable { volume = value }, verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected = value == volume, onClick = { volume = value })
+                        Text(volumeLabel(value), Modifier.padding(start = 8.dp))
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(enabled = name.isNotBlank() && volumes.isNotEmpty(),
+            onClick = { onCreate(name, volume) }) { Text("Criar") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } })
+}
+
+@Composable
+private fun SettingsPage(theme: String, setTheme: (String) -> Unit, requestAccess: () -> Unit, openSettings: () -> Unit) {
+    Column(Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Configurações", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
+        Text("Aparência", style = MaterialTheme.typography.titleMedium)
+        listOf("Sistema", "Claro", "Escuro").forEach { option ->
+            Row(Modifier.fillMaxWidth().clickable { setTheme(option) }, verticalAlignment = Alignment.CenterVertically) {
+                RadioButton(theme == option, onClick = { setTheme(option) })
+                Text(option, Modifier.padding(start = 8.dp))
+            }
+        }
+        Text("Acesso às mídias", style = MaterialTheme.typography.titleMedium)
+        TextButton(onClick = requestAccess) { Text("Gerenciar acesso") }
+        TextButton(onClick = openSettings) { Text("Configurações do aplicativo") }
+    }
+}
+
+@Composable
+private fun UnavailablePage(title: String) {
+    Column(Modifier.fillMaxSize().padding(20.dp)) {
+        Text(title, style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(24.dp))
+        Text("Esta opção estará disponível em uma próxima etapa.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun GalleryGlyph(name: String, color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        withTransform({ scale(size.width / 24f, size.height / 24f, Offset.Zero) }) {
+            val stroke = Stroke(width = 1.8f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            fun line(x: Float, y: Float, a: Float, b: Float) =
+                drawLine(color, Offset(x, y), Offset(a, b), strokeWidth = 1.8f, cap = StrokeCap.Round)
+            fun path(block: Path.() -> Unit) { drawPath(Path().apply(block), color, style = stroke) }
+            when (name) {
+                "images" -> {
+                    drawRoundRect(color, Offset(3f, 4f), androidx.compose.ui.geometry.Size(18f, 16f),
+                        androidx.compose.ui.geometry.CornerRadius(3f), style = stroke)
+                    drawCircle(color, 1.5f, Offset(15.5f, 8.5f))
+                    path { moveTo(4f, 17f); lineTo(9f, 11f); lineTo(13f, 15f); lineTo(16f, 12f); lineTo(20f, 17f) }
+                }
+                "albums" -> path {
+                    moveTo(3f, 7f); quadraticTo(3f, 5f, 5f, 5f); lineTo(10f, 5f); lineTo(12f, 8f)
+                    lineTo(19f, 8f); quadraticTo(21f, 8f, 21f, 10f); lineTo(21f, 18f)
+                    quadraticTo(21f, 20f, 19f, 20f); lineTo(5f, 20f); quadraticTo(3f, 20f, 3f, 18f); close()
+                }
+                "menu" -> { line(3f, 6f, 21f, 6f); line(3f, 12f, 21f, 12f); line(3f, 18f, 21f, 18f) }
+                "video" -> path { moveTo(7f, 4f); lineTo(20f, 12f); lineTo(7f, 20f); close() }
+                "heart" -> path { moveTo(12f, 20f); cubicTo(8f, 16f, 2f, 13f, 3f, 8f)
+                    cubicTo(4f, 3f, 10f, 3f, 12f, 8f); cubicTo(15f, 3f, 21f, 3f, 21f, 9f)
+                    cubicTo(21f, 13f, 16f, 17f, 12f, 20f); close() }
+                "clock" -> { drawCircle(color, 9f, Offset(12f, 12f), style = stroke)
+                    line(12f, 7f, 12f, 12f); line(12f, 12f, 16f, 14f) }
+                "pin" -> { path { moveTo(12f, 21f); cubicTo(9f, 17f, 4f, 12f, 4f, 9f)
+                    cubicTo(4f, 0f, 20f, 0f, 20f, 9f); cubicTo(20f, 12f, 15f, 17f, 12f, 21f); close() }
+                    drawCircle(color, 2.5f, Offset(12f, 9f), style = stroke) }
+                "trash" -> { line(4f, 7f, 20f, 7f); line(9f, 4f, 15f, 4f)
+                    path { moveTo(6f, 8f); lineTo(7f, 20f); lineTo(17f, 20f); lineTo(18f, 8f) } }
+                "spark" -> path { moveTo(12f, 2f); lineTo(15f, 9f); lineTo(22f, 12f); lineTo(15f, 15f)
+                    lineTo(12f, 22f); lineTo(9f, 15f); lineTo(2f, 12f); lineTo(9f, 9f); close() }
+                "shared" -> { drawCircle(color, 3f, Offset(8f, 8f), style = stroke)
+                    drawCircle(color, 2.5f, Offset(17f, 9f), style = stroke)
+                    path { moveTo(2f, 19f); quadraticTo(8f, 11f, 14f, 19f); moveTo(14f, 15f); quadraticTo(20f, 14f, 22f, 19f) } }
+                else -> { drawCircle(color, 8f, Offset(12f, 12f), style = stroke)
+                    drawCircle(color, 3f, Offset(12f, 12f), style = stroke)
+                    for (i in 0..3) {
+                        val x = if (i < 2) 12f else if (i == 2) 2f else 20f
+                        val y = if (i == 0) 2f else if (i == 1) 20f else 12f
+                        line(x, y, if (i == 2) 4f else if (i == 3) 22f else x, if (i == 0) 4f else if (i == 1) 22f else y)
+                    } }
+            }
+        }
+    }
+}
