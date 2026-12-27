@@ -106,7 +106,7 @@ internal fun EditorScreen(item: GalleryItem, onCancel: () -> Unit, onSaved: () -
             Text("Contraste · ${edits.contrast.roundToInt()}", style = MaterialTheme.typography.labelLarge)
             Slider(value = edits.contrast, onValueChange = { edits = edits.copy(contrast = it) },
                 valueRange = -100f..100f, enabled = !saving)
-            Text("A cópia é salva em Pictures/Lume, com limite de 12 megapixels.",
+            Text("A cópia é salva em Pictures/Memory Gallery, com limite de 12 megapixels.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }

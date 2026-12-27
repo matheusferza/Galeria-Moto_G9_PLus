@@ -30,7 +30,7 @@ internal fun TrashPage(items: List<TrashItem>, selected: Set<String>, error: Boo
                 verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 items(items.size, key = { items[it].key }) { index ->
                     val item = items[index]
-                    Thumbnail(item.media, item.key in selected, { onSelect(item) }, { onSelect(item) })
+                    Thumbnail(item.media, item.key in selected, selected.isNotEmpty(), { onSelect(item) }, { onSelect(item) })
                 }
             }
         }

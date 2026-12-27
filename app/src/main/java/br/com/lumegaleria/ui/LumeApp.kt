@@ -7,6 +7,7 @@ import android.content.pm.ActivityInfo
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -15,6 +16,7 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
@@ -33,6 +35,7 @@ import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -73,9 +76,9 @@ import java.util.Locale
 import kotlinx.coroutines.launch
 
 private val Light = lightColorScheme(primary = Color(0xFF5146B8), background = Color(0xFFF9F8FF),
-    surface = Color(0xFFF9F8FF), secondaryContainer = Color(0xFFE6E1FF))
+    surface = Color(0xFFF9F8FF), secondaryContainer = Color(0xFFE6E1FF), tertiary = Color(0xFF007B80))
 private val Dark = darkColorScheme(primary = Color(0xFFC6BFFF), background = Color(0xFF14131A),
-    surface = Color(0xFF14131A))
+    surface = Color(0xFF14131A), tertiary = Color(0xFF65DAD3))
 
 @Composable
 fun LumeApp(access: Boolean, accessVersion: Int, requestAccess: () -> Unit, openSettings: () -> Unit) {
@@ -83,12 +86,21 @@ fun LumeApp(access: Boolean, accessVersion: Int, requestAccess: () -> Unit, open
     val prefs = remember { context.getSharedPreferences("appearance", 0) }
     var theme by remember { mutableStateOf(prefs.getString("theme", "Sistema") ?: "Sistema") }
     val dark = when (theme) { "Escuro" -> true; "Claro" -> false; else -> isSystemInDarkTheme() }
+    val activity = LocalActivity.current
+    SideEffect {
+        activity?.window?.let { window ->
+            WindowCompat.getInsetsController(window, window.decorView).apply {
+                isAppearanceLightStatusBars = !dark
+                isAppearanceLightNavigationBars = !dark
+            }
+        }
+    }
     MaterialTheme(colorScheme = if (dark) Dark else Light) {
         Surface(Modifier.fillMaxSize()) {
             if (!access) {
                 Column(Modifier.fillMaxSize().safeDrawingPadding().padding(28.dp),
                     verticalArrangement = Arrangement.Center) {
-                    Text("Lume Galeria", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
+                    Text("Memory Gallery", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(16.dp))
                     Text("Permita o acesso às fotos e aos vídeos para ver sua galeria neste aparelho.")
                     Spacer(Modifier.height(24.dp))
@@ -141,12 +153,12 @@ internal fun PhotoGrid(items: LazyPagingItems<GalleryItem>, gridState: androidx.
     val scope = rememberCoroutineScope()
     val selectionMode = selected.isNotEmpty()
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-        if (compact || items.itemCount == 0) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        if (!selectionMode && (compact || items.itemCount == 0)) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically) {
             if (onBack != null) IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, "Voltar") }
             Text(title, Modifier.weight(1f), style = if (compact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineLarge,
                 fontWeight = FontWeight.Bold)
-            if (onSearch != null) IconButton(onClick = onSearch) { Icon(Icons.Default.Search, "Buscar") }
+            if (onSearch != null) IconButton(onClick = onSearch) { Icon(Icons.Default.Search, "Buscar", tint = lumeIconColor("search")) }
         }
         when {
             items.loadState.refresh is LoadState.Loading && items.itemCount == 0 ->
@@ -161,7 +173,7 @@ internal fun PhotoGrid(items: LazyPagingItems<GalleryItem>, gridState: androidx.
             items.itemCount == 0 -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(if (title == "Favoritos") "Seus favoritos aparecerão aqui." else "Nenhuma foto ou vídeo encontrado.")
             }
-            else -> LazyVerticalGrid(columns = GridCells.Fixed(columns), state = gridState, userScrollEnabled = !selectionMode,
+            else -> LazyVerticalGrid(columns = GridCells.Fixed(columns), state = gridState,
                 modifier = Modifier.fillMaxSize().pointerInput(Unit) {
                     var accumulated = 1f
                     awaitEachGesture {
@@ -188,13 +200,13 @@ internal fun PhotoGrid(items: LazyPagingItems<GalleryItem>, gridState: androidx.
                                 position.x >= info.offset.x && position.x < info.offset.x + info.size.width &&
                                     position.y >= info.offset.y && position.y < info.offset.y + info.size.height
                             } ?: return
-                            val entry = latestEntries.getOrNull(hit.index - 1) ?: return
+                            val entry = latestEntries.getOrNull(hit.index - if (selectionMode) 0 else 1) ?: return
                             if (entry.header != null) return
                             val item = latestItems.getOrNull(entry.index) ?: return
                             val key = item.uri.toString()
                             if (visited.add(key) && key !in latestSelected) latestSelect(item)
                         }
-                        detectDragGestures(
+                        detectDragGesturesAfterLongPress(
                             onDragStart = { visited.clear(); selectAt(it) },
                             onDragEnd = { visited.clear() },
                             onDragCancel = { visited.clear() }
@@ -213,13 +225,13 @@ internal fun PhotoGrid(items: LazyPagingItems<GalleryItem>, gridState: androidx.
                     }
                 }, horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
+                if (!selectionMode) item(span = { GridItemSpan(maxLineSpan) }) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         if (onBack != null) IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, "Voltar") }
                         Text(title, Modifier.weight(1f), style = MaterialTheme.typography.headlineLarge,
                             fontWeight = FontWeight.Bold)
-                        if (onSearch != null) IconButton(onClick = onSearch) { Icon(Icons.Default.Search, "Buscar") }
+                        if (onSearch != null) IconButton(onClick = onSearch) { Icon(Icons.Default.Search, "Buscar", tint = lumeIconColor("search")) }
                     }
                 }
                 items(entries.size, key = { pos ->
@@ -228,11 +240,21 @@ internal fun PhotoGrid(items: LazyPagingItems<GalleryItem>, gridState: androidx.
                 }, span = { pos -> GridItemSpan(if (entries[pos].header != null) maxLineSpan else 1) }) { pos ->
                     val entry = entries[pos]
                     if (entry.header != null) {
-                        Text(entry.header, Modifier.fillMaxWidth().padding(start = 16.dp, top = 18.dp, bottom = 8.dp),
-                            style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Row(Modifier.fillMaxWidth().padding(start = 16.dp, top = 18.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            if (selectionMode) {
+                                val dayItems = entries.asSequence().drop(pos + 1).takeWhile { it.header == null }
+                                    .mapNotNull { snapshot.items.getOrNull(it.index) }.toList()
+                                val allSelected = dayItems.isNotEmpty() && dayItems.all { it.uri.toString() in selected }
+                                SelectionCircle(allSelected, Modifier.clickable {
+                                    dayItems.forEach { item -> if ((item.uri.toString() in selected) == allSelected) onSelect(item) }
+                                })
+                                Spacer(Modifier.width(16.dp))
+                            }
+                            Text(entry.header, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        }
                     } else {
                         val item = items[entry.index]
-                        if (item != null) Thumbnail(item, item.uri.toString() in selected,
+                        if (item != null) Thumbnail(item, item.uri.toString() in selected, selectionMode,
                             onClick = { if (selected.isEmpty()) onOpen(entry.index) else onSelect(item) },
                             onLongClick = { onSelect(item) })
                     }
@@ -249,7 +271,7 @@ internal fun PhotoGrid(items: LazyPagingItems<GalleryItem>, gridState: androidx.
 
 @Composable
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
-internal fun Thumbnail(item: GalleryItem, selected: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
+internal fun Thumbnail(item: GalleryItem, selected: Boolean, selectionMode: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
     val context = LocalContext.current
     Box(Modifier.fillMaxWidth().aspectRatio(1f).background(MaterialTheme.colorScheme.secondaryContainer)
         .combinedClickable(onClick = onClick, onLongClick = onLongClick)) {
@@ -268,12 +290,19 @@ internal fun Thumbnail(item: GalleryItem, selected: Boolean, onClick: () -> Unit
             }
         }
         if (selected) {
-            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.primary.copy(alpha = .35f)))
-            Surface(Modifier.align(Alignment.TopEnd).padding(6.dp), shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.primary) {
-                Text("✓", Modifier.padding(horizontal = 8.dp, vertical = 2.dp), color = MaterialTheme.colorScheme.onPrimary)
-            }
+            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.primary.copy(alpha = .24f)))
         }
+        if (selectionMode) SelectionCircle(selected, Modifier.align(Alignment.TopStart).padding(8.dp))
+    }
+}
+
+@Composable
+private fun SelectionCircle(checked: Boolean, modifier: Modifier = Modifier) {
+    Box(modifier.size(28.dp).clip(RoundedCornerShape(50))
+        .background(if (checked) MaterialTheme.colorScheme.primary else Color.Black.copy(alpha = .24f))
+        .then(if (checked) Modifier else Modifier.border(2.dp, Color.White, RoundedCornerShape(50))),
+        contentAlignment = Alignment.Center) {
+        if (checked) Icon(Icons.Default.Check, null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(20.dp))
     }
 }
 
@@ -329,16 +358,16 @@ internal fun Viewer(items: LazyPagingItems<GalleryItem>, initial: Int, onClose: 
             Text(current?.name ?: "", Modifier.weight(1f), color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (current != null) {
                 if (!current.isVideo) IconButton(onClick = { onEdit(current) }) {
-                    Icon(Icons.Default.Edit, "Editar imagem", tint = Color.White)
+                    Icon(Icons.Default.Edit, "Editar imagem", tint = Color(0xFFFFC36B))
                 }
                 val favorite = isFavorite(current)
                 IconButton(onClick = { onFavorite(current) }) {
                     Icon(if (favorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                         if (favorite) "Remover dos favoritos" else "Adicionar aos favoritos",
-                        tint = if (favorite) Color(0xFFFF858F) else Color.White)
+                        tint = if (favorite) Color(0xFFFF78A0) else Color(0xFFFFA9C1))
                 }
             }
-            IconButton(onClick = { details = true }) { Icon(Icons.Default.Info, "Detalhes", tint = Color.White) }
+            IconButton(onClick = { details = true }) { Icon(Icons.Default.Info, "Detalhes", tint = Color(0xFF9DCEFF)) }
         }
     }
     if (details && current != null) {

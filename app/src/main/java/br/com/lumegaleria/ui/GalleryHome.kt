@@ -9,6 +9,7 @@ import android.content.ClipData
 import android.database.ContentObserver
 import android.os.Handler
 import android.os.Looper
+import android.os.Build
 import android.provider.MediaStore
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -96,6 +97,8 @@ fun GalleryHome(accessVersion: Int, requestAccess: () -> Unit, openSettings: () 
     var trashError by remember { mutableStateOf(false) }
     val trashSelected = remember { mutableStateMapOf<String, TrashItem>() }
     var confirmAction by remember { mutableStateOf<TrashAction?>(null) }
+    var runningAction by remember { mutableStateOf<TrashAction?>(null) }
+    var operationCount by remember { mutableIntStateOf(0) }
     val selected = remember { mutableStateMapOf<String, GalleryItem>() }
     var pending by remember { mutableStateOf<CancellableContinuation<Boolean>?>(null) }
     val consent = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
@@ -144,9 +147,11 @@ fun GalleryHome(accessVersion: Int, requestAccess: () -> Unit, openSettings: () 
         if (busy) return
         val media = selected.values.toList()
         val discarded = trashSelected.values.toList()
+        runningAction = action
+        operationCount = if (action == TrashAction.TRASH) media.size else discarded.size
         busy = true
         scope.launch {
-            try {
+            val message = try {
                 val completed = when (action) {
                     TrashAction.TRASH -> trashRepository.trash(media, authorize)
                     TrashAction.RESTORE -> trashRepository.restore(discarded, authorize)
@@ -157,11 +162,12 @@ fun GalleryHome(accessVersion: Int, requestAccess: () -> Unit, openSettings: () 
                     selected.clear(); trashSelected.clear()
                 }
                 revision++
-                snackbar.showSnackbar(if (completed) "Operação concluída." else "Operação cancelada ou parcialmente concluída.")
+                if (!completed && Build.VERSION.SDK_INT < 30) "Não foi possível concluir todos os itens." else null
             } catch (_: Exception) {
                 revision++
-                snackbar.showSnackbar("Não foi possível concluir a operação.")
-            } finally { busy = false }
+                "Não foi possível concluir a operação."
+            } finally { busy = false; runningAction = null }
+            if (message != null) snackbar.showSnackbar(message)
         }
     }
     BackHandler(enabled = viewing == null && (selected.isNotEmpty() || trashSelected.isNotEmpty() || album != null ||
@@ -199,7 +205,7 @@ fun GalleryHome(accessVersion: Int, requestAccess: () -> Unit, openSettings: () 
                     if (editing != null) {
                         EditorScreen(editing!!, onCancel = { editing = null }, onSaved = {
                             editing = null; viewing = null; items.refresh()
-                            scope.launch { snackbar.showSnackbar("Cópia salva na pasta Pictures/Lume.") }
+                            scope.launch { snackbar.showSnackbar("Cópia salva na pasta Pictures/Memory Gallery.") }
                         })
                     } else if (viewing != null) {
                         Viewer(items, viewing!!, onClose = { viewing = null },
@@ -209,7 +215,8 @@ fun GalleryHome(accessVersion: Int, requestAccess: () -> Unit, openSettings: () 
                             }, onEdit = { editing = it })
                     } else {
                         Column(Modifier.fillMaxSize()) {
-                            if (section == Section.SEARCH) SearchControls(searchText, { searchText = it }, searchDay,
+                            if (selected.isNotEmpty()) SelectionHeader(selected.size) { selected.clear() }
+                            if (section == Section.SEARCH && selected.isEmpty()) SearchControls(searchText, { searchText = it }, searchDay,
                                 { searchDay = it }, onBack = { navigate(Section.IMAGES) })
                             if (section == Section.SEARCH && appliedQuery.isEmpty() && searchDay == null) {
                                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -238,25 +245,23 @@ fun GalleryHome(accessVersion: Int, requestAccess: () -> Unit, openSettings: () 
             }
             if (viewing == null) {
                 if (selected.isNotEmpty()) {
-                    Surface(tonalElevation = 3.dp) {
-                        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("${selected.size} selecionado(s)", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-                                TextButton(onClick = { selected.clear() }) { Text("Cancelar") }
+                    SelectionActions(
+                        favoriteLabel = if (section == Section.FAVORITES) "Desfavoritar" else "Favoritar",
+                        onShare = { shareMedia(context, selected.values.toList()); selected.clear() },
+                        onFavorite = {
+                            val source = selected.values.toList()
+                            if (section == Section.FAVORITES) vm.removeFavorites(source) else vm.addFavorites(source)
+                            selected.clear()
+                        },
+                        onTrash = {
+                            if (!busy) {
+                                if (Build.VERSION.SDK_INT >= 30) executeTrash(TrashAction.TRASH)
+                                else confirmAction = TrashAction.TRASH
                             }
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                                TextButton(onClick = { shareMedia(context, selected.values.toList()); selected.clear() }) { Text("Compartilhar") }
-                                TextButton(onClick = {
-                                val source = selected.values.toList()
-                                if (section == Section.FAVORITES) vm.removeFavorites(source) else vm.addFavorites(source)
-                                selected.clear()
-                            }) { Text(if (section == Section.FAVORITES) "Remover" else "Favoritar") }
-                                TextButton(onClick = { moveOperation = false; transfer = false }) { Text("Copiar") }
-                                TextButton(onClick = { moveOperation = true; transfer = true }) { Text("Mover") }
-                                TextButton(enabled = !busy, onClick = { confirmAction = TrashAction.TRASH }) { Text("Lixeira") }
-                            }
-                        }
-                    }
+                        },
+                        onCopy = { moveOperation = false; transfer = false },
+                        onMove = { moveOperation = true; transfer = true }
+                    )
                 } else if (trashSelected.isNotEmpty()) {
                     Surface(tonalElevation = 3.dp) {
                         Row(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.SpaceEvenly,
@@ -271,15 +276,44 @@ fun GalleryHome(accessVersion: Int, requestAccess: () -> Unit, openSettings: () 
                 }
             }
         }
-        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
+        SnackbarHost(snackbar, Modifier.align(Alignment.TopCenter)
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+            .padding(horizontal = 16.dp, vertical = 8.dp))
     }
     confirmAction?.let { action ->
-        AlertDialog(onDismissRequest = { confirmAction = null },
-            title = { Text(if (action == TrashAction.DELETE) "Excluir definitivamente?" else "Mover para a lixeira?") },
-            text = { Text(if (action == TrashAction.DELETE) "Os itens selecionados serão apagados de forma permanente."
-                else "Os itens selecionados poderão ser restaurados por até 30 dias.") },
-            confirmButton = { TextButton(onClick = { confirmAction = null; executeTrash(action) }) { Text("Confirmar") } },
-            dismissButton = { TextButton(onClick = { confirmAction = null }) { Text("Cancelar") } })
+        val count = if (action == TrashAction.TRASH) selected.size else trashSelected.size
+        val itemText = if (count == 1) "1 item" else "$count itens"
+        GalleryBottomDialog(onDismiss = { confirmAction = null }) {
+            Text(when (action) {
+                TrashAction.DELETE -> "Excluir $itemText definitivamente?"
+                else -> "Mover $itemText para a Lixeira?"
+            }, style = MaterialTheme.typography.titleLarge)
+            Spacer(Modifier.height(8.dp))
+            Text(if (action == TrashAction.DELETE) "Esta ação não pode ser desfeita."
+                else "Os itens podem ser restaurados por até 30 dias.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(16.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = { confirmAction = null }) { Text("Cancelar") }
+                Spacer(Modifier.width(8.dp))
+                TextButton(onClick = { confirmAction = null; executeTrash(action) }) {
+                    Text(if (action == TrashAction.DELETE) "Excluir de vez" else "Mover para a Lixeira")
+                }
+            }
+        }
+    }
+    if (busy && pending == null && runningAction != null) {
+        GalleryBottomDialog(onDismiss = {}, dismissible = false) {
+            Text(when (runningAction) {
+                TrashAction.TRASH -> "Movendo para a Lixeira…"
+                TrashAction.RESTORE -> "Restaurando…"
+                else -> "Excluindo…"
+            }, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(18.dp))
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+            Spacer(Modifier.height(12.dp))
+            Text(if (pending != null) "Aguardando autorização do Android…" else "$operationCount item(ns) · Aguarde",
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
     if (menu) {
         ModalBottomSheet(onDismissRequest = { menu = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
@@ -289,8 +323,12 @@ fun GalleryHome(accessVersion: Int, requestAccess: () -> Unit, openSettings: () 
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
                     row.forEach { option ->
                         Row(Modifier.weight(1f).padding(4.dp).clip(RoundedCornerShape(16.dp)).clickable { navigate(option) }
-                            .padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            GalleryGlyph(option.glyph, MaterialTheme.colorScheme.primary, Modifier.size(24.dp))
+                            .padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            val tone = lumeIconColor(option.glyph)
+                            Box(Modifier.size(40.dp).background(tone.copy(alpha = .12f), RoundedCornerShape(12.dp)),
+                                contentAlignment = Alignment.Center) {
+                                GalleryGlyph(option.glyph, tone, Modifier.size(24.dp))
+                            }
                             Spacer(Modifier.width(10.dp))
                             Text(option.label, style = MaterialTheme.typography.labelLarge)
                         }
@@ -364,18 +402,19 @@ private fun BottomNavigation(section: Section, onSection: (Section) -> Unit, onM
             (primarySections.map { Triple(it.label, it.glyph, it == section) } +
                 Triple("Menu", "menu", section !in primarySections)).forEach { (label, glyph, active) ->
                 val item = primarySections.firstOrNull { it.label == label }
+                val tone = lumeIconColor(glyph)
                 Column(Modifier.weight(1f).fillMaxHeight().clickable {
                     if (item == null) onMenu() else onSection(item)
                 },
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                     Box(Modifier.size(width = 56.dp, height = 32.dp)
-                        .background(if (active) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
+                        .background(tone.copy(alpha = if (active) .20f else .08f),
                             RoundedCornerShape(20.dp)), contentAlignment = Alignment.Center) {
-                        GalleryGlyph(glyph, if (active) MaterialTheme.colorScheme.onSecondaryContainer
-                            else MaterialTheme.colorScheme.onSurfaceVariant, Modifier.size(24.dp))
+                        GalleryGlyph(glyph, tone, Modifier.size(24.dp))
                     }
                     Spacer(Modifier.height(2.dp))
                     Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1,
+                        color = if (active) tone else MaterialTheme.colorScheme.onSurfaceVariant,
                         fontWeight = if (active) FontWeight.Bold else FontWeight.Normal)
                 }
             }
@@ -390,7 +429,7 @@ private fun AlbumGrid(albums: List<GalleryAlbum>, error: Boolean, onCreate: () -
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Text("Álbuns", Modifier.weight(1f), style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
-            IconButton(onClick = onCreate) { Icon(Icons.Default.Add, "Criar álbum") }
+            IconButton(onClick = onCreate) { Icon(Icons.Default.Add, "Criar álbum", tint = lumeIconColor("albums")) }
         }
         if (error) {
             TextButton(onClick = onRetry) { Text("Falha ao carregar. Tentar novamente") }
@@ -405,7 +444,7 @@ private fun AlbumGrid(albums: List<GalleryAlbum>, error: Boolean, onCreate: () -
                         val cover = album.cover
                         Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(16.dp))
                             .background(MaterialTheme.colorScheme.secondaryContainer), contentAlignment = Alignment.Center) {
-                            if (cover == null) GalleryGlyph("albums", MaterialTheme.colorScheme.primary, Modifier.size(40.dp))
+                            if (cover == null) GalleryGlyph("albums", lumeIconColor("albums"), Modifier.size(40.dp))
                             else {
                                 val context = LocalContext.current
                                 val request = remember(cover.uri) {
@@ -455,11 +494,13 @@ private fun CreateAlbumDialog(volumes: List<String>, onDismiss: () -> Unit, onCr
 private fun SettingsPage(theme: String, setTheme: (String) -> Unit, requestAccess: () -> Unit, openSettings: () -> Unit) {
     Column(Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Configurações", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
-        Text("Aparência", style = MaterialTheme.typography.titleMedium)
+        Text("Tema", style = MaterialTheme.typography.titleMedium)
+        Text("Escolha a aparência da galeria.", color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodyMedium)
         listOf("Sistema", "Claro", "Escuro").forEach { option ->
             Row(Modifier.fillMaxWidth().clickable { setTheme(option) }, verticalAlignment = Alignment.CenterVertically) {
                 RadioButton(theme == option, onClick = { setTheme(option) })
-                Text(option, Modifier.padding(start = 8.dp))
+                Text(if (option == "Sistema") "Padrão do sistema" else option, Modifier.padding(start = 8.dp))
             }
         }
         Text("Acesso às mídias", style = MaterialTheme.typography.titleMedium)
@@ -489,7 +530,7 @@ private fun GalleryGlyph(name: String, color: Color, modifier: Modifier = Modifi
                 "images" -> {
                     drawRoundRect(color, Offset(3f, 4f), androidx.compose.ui.geometry.Size(18f, 16f),
                         androidx.compose.ui.geometry.CornerRadius(3f), style = stroke)
-                    drawCircle(color, 1.5f, Offset(15.5f, 8.5f))
+                    drawCircle(Color(0xFFFFB84D), 1.8f, Offset(15.5f, 8.5f))
                     path { moveTo(4f, 17f); lineTo(9f, 11f); lineTo(13f, 15f); lineTo(16f, 12f); lineTo(20f, 17f) }
                 }
                 "albums" -> path {

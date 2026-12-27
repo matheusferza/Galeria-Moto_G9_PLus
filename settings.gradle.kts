@@ -25,5 +25,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "LumeGaleria"
+rootProject.name = "MemoryGallery"
 include(":app")

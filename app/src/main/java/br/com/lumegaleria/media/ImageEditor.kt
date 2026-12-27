@@ -65,9 +65,9 @@ object ImageEditor {
         val volume = item.volume.takeIf { it in MediaStore.getExternalVolumeNames(context) }
             ?: MediaStore.VOLUME_EXTERNAL_PRIMARY
         val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, "${item.name.substringBeforeLast('.')}_Lume_${System.currentTimeMillis()}.$extension")
+            put(MediaStore.MediaColumns.DISPLAY_NAME, "${item.name.substringBeforeLast('.')}_MemoryGallery_${System.currentTimeMillis()}.$extension")
             put(MediaStore.MediaColumns.MIME_TYPE, mime)
-            put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/Lume/")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/Memory Gallery/")
             put(MediaStore.MediaColumns.IS_PENDING, 1)
             if (item.dateMillis > 0) put(MediaStore.MediaColumns.DATE_TAKEN, item.dateMillis)
         }
