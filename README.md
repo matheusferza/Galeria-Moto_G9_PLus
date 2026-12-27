@@ -4,7 +4,7 @@ Galeria Android de fotos e vídeos, offline, com interface em português e foco 
 
 ## Download
 
-Baixe o APK assinado na [página de Releases](https://github.com/matheusferza/Galeria-Moto_G9_PLus/releases).
+Baixe o APK assinado na [página de Releases](https://github.com/matheusferza/Memory-Gallery/releases).
 
 Para instalar, abra o APK no celular e autorize a instalação pela fonte utilizada. O Android pode solicitar acesso às fotos e aos vídeos ao abrir a galeria.
 
