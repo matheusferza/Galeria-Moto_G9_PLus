@@ -1,4 +1,4 @@
-package br.com.lumegaleria.media
+package br.com.memorygallery.media
 
 import java.time.LocalDate
 import java.time.ZoneId

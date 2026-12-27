@@ -1,13 +1,13 @@
-package br.com.lumegaleria.ui
+package br.com.memorygallery.ui
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 
-/** Colors used for navigation and actions in both of Lume's themes. */
+/** Colors used for navigation and actions in both of Memory Gallery themes. */
 @Composable
-internal fun lumeIconColor(glyph: String): Color {
+internal fun memoryGalleryIconColor(glyph: String): Color {
     val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val colors = when (glyph) {
         "images", "search" -> 0xFF007B80 to 0xFF65DAD3

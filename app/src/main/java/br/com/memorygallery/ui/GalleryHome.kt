@@ -1,7 +1,7 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class,
     androidx.compose.foundation.ExperimentalFoundationApi::class)
 
-package br.com.lumegaleria.ui
+package br.com.memorygallery.ui
 
 import android.content.IntentSender
 import android.content.Intent
@@ -19,6 +19,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -45,8 +47,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.paging.compose.collectAsLazyPagingItems
-import br.com.lumegaleria.media.*
-import br.com.lumegaleria.viewmodel.GalleryViewModel
+import br.com.memorygallery.media.*
+import br.com.memorygallery.viewmodel.GalleryViewModel
 import coil.compose.AsyncImage
 import coil.decode.VideoFrameDecoder
 import coil.request.ImageRequest
@@ -72,6 +74,7 @@ fun GalleryHome(accessVersion: Int, requestAccess: () -> Unit, openSettings: () 
     val context = LocalContext.current
     val repository = remember { AlbumRepository(context.applicationContext) }
     val trashRepository = remember { TrashRepository(context.applicationContext) }
+    val suggestionsRepository = remember { SuggestionsRepository(context.applicationContext) }
     val vm: GalleryViewModel = viewModel()
     val favoriteUris by vm.favoriteUris.collectAsState(initial = emptySet())
     val scope = rememberCoroutineScope()
@@ -79,6 +82,7 @@ fun GalleryHome(accessVersion: Int, requestAccess: () -> Unit, openSettings: () 
     var section by remember { mutableStateOf(Section.IMAGES) }
     var album by remember { mutableStateOf<GalleryAlbum?>(null) }
     var viewing by remember { mutableStateOf<Int?>(null) }
+    var viewingList by remember { mutableStateOf<List<GalleryItem>?>(null) }
     var editing by remember { mutableStateOf<GalleryItem?>(null) }
     var searchText by remember { mutableStateOf("") }
     var appliedQuery by remember { mutableStateOf("") }
@@ -100,6 +104,8 @@ fun GalleryHome(accessVersion: Int, requestAccess: () -> Unit, openSettings: () 
     var runningAction by remember { mutableStateOf<TrashAction?>(null) }
     var operationCount by remember { mutableIntStateOf(0) }
     val selected = remember { mutableStateMapOf<String, GalleryItem>() }
+    var suggestionsData by remember { mutableStateOf<SuggestionsData?>(null) }
+    var suggestionsLoading by remember { mutableStateOf(false) }
     var pending by remember { mutableStateOf<CancellableContinuation<Boolean>?>(null) }
     val consent = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
         pending?.let { if (it.isActive) it.resume(result.resultCode == android.app.Activity.RESULT_OK) }
@@ -122,14 +128,14 @@ fun GalleryHome(accessVersion: Int, requestAccess: () -> Unit, openSettings: () 
                 handler.postDelayed(refresh, 700)
             }
         }
-        val watching = section == Section.ALBUMS || section == Section.TRASH || transfer != null
+        val watching = section == Section.ALBUMS || section == Section.TRASH || section == Section.SUGGESTIONS || transfer != null
         if (watching) context.contentResolver.registerContentObserver(MediaStore.Files.getContentUri("external"), true, observer)
         onDispose {
             handler.removeCallbacks(refresh)
             if (watching) context.contentResolver.unregisterContentObserver(observer)
         }
     }
-    LaunchedEffect(section, revision, accessVersion, transfer) {
+    LaunchedEffect(section, revision, accessVersion, transfer, favoriteUris) {
         if (section == Section.ALBUMS || transfer != null) {
             try { albums = repository.albums(); albumError = false }
             catch (_: Exception) { albumError = true }
@@ -138,9 +144,15 @@ fun GalleryHome(accessVersion: Int, requestAccess: () -> Unit, openSettings: () 
             try { trashItems = trashRepository.list(); trashError = false }
             catch (_: Exception) { trashError = true }
         }
+        if (section == Section.SUGGESTIONS) {
+            suggestionsLoading = true
+            try { suggestionsData = suggestionsRepository.loadSuggestions(favoriteUris) }
+            catch (_: Exception) { suggestionsData = null }
+            finally { suggestionsLoading = false }
+        }
     }
     fun navigate(next: Section) {
-        section = next; album = null; viewing = null; selected.clear(); trashSelected.clear(); menu = false
+        section = next; album = null; viewing = null; viewingList = null; selected.clear(); trashSelected.clear(); menu = false
         if (next == Section.SEARCH) { searchText = ""; appliedQuery = ""; searchDay = null }
     }
     fun executeTrash(action: TrashAction) {
@@ -170,9 +182,10 @@ fun GalleryHome(accessVersion: Int, requestAccess: () -> Unit, openSettings: () 
             if (message != null) snackbar.showSnackbar(message)
         }
     }
-    BackHandler(enabled = viewing == null && (selected.isNotEmpty() || trashSelected.isNotEmpty() || album != null ||
-        section != Section.IMAGES)) {
+    BackHandler(enabled = viewing != null || viewingList != null || selected.isNotEmpty() || trashSelected.isNotEmpty() || album != null ||
+        section != Section.IMAGES) {
         when {
+            viewing != null -> { viewing = null; viewingList = null }
             selected.isNotEmpty() -> selected.clear()
             trashSelected.isNotEmpty() -> trashSelected.clear()
             album != null -> album = null
@@ -182,38 +195,48 @@ fun GalleryHome(accessVersion: Int, requestAccess: () -> Unit, openSettings: () 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().then(if (viewing == null) Modifier.safeDrawingPadding() else Modifier)) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
-                val mediaPage = section == Section.IMAGES || section == Section.VIDEOS || section == Section.FAVORITES ||
-                    section == Section.RECENT || section == Section.SEARCH || (section == Section.ALBUMS && album != null)
-                if (mediaPage) {
-                    val filter = remember(section, album?.key, appliedQuery, searchDay) {
-                        MediaFilter(videosOnly = section == Section.VIDEOS,
-                            sinceMillis = if (section == Section.RECENT) System.currentTimeMillis() - 7L * 86400000 else 0,
-                            album = album?.key, query = if (section == Section.SEARCH) appliedQuery else "",
-                            dayStart = if (section == Section.SEARCH) searchDay?.first ?: 0 else 0,
-                            dayEnd = if (section == Section.SEARCH) searchDay?.second ?: 0 else 0)
+                val filter = remember(section, album?.key, appliedQuery, searchDay) {
+                    MediaFilter(videosOnly = section == Section.VIDEOS,
+                        sinceMillis = if (section == Section.RECENT) System.currentTimeMillis() - 7L * 86400000 else 0,
+                        album = album?.key, query = if (section == Section.SEARCH) appliedQuery else "",
+                        dayStart = if (section == Section.SEARCH) searchDay?.first ?: 0 else 0,
+                        dayEnd = if (section == Section.SEARCH) searchDay?.second ?: 0 else 0)
+                }
+                val flow = remember(filter, section) {
+                    when {
+                        section == Section.FAVORITES -> vm.favorites
+                        filter == MediaFilter() -> vm.items
+                        else -> vm.filtered(filter)
                     }
-                    val flow = remember(filter, section) {
-                        when {
-                            section == Section.FAVORITES -> vm.favorites
-                            filter == MediaFilter() -> vm.items
-                            else -> vm.filtered(filter)
-                        }
-                    }
-                    val items = flow.collectAsLazyPagingItems()
-                    val gridState = key(filter, section) { rememberLazyGridState() }
-                    LaunchedEffect(accessVersion) { if (accessVersion > 1) items.refresh() }
-                    if (editing != null) {
-                        EditorScreen(editing!!, onCancel = { editing = null }, onSaved = {
-                            editing = null; viewing = null; items.refresh()
-                            scope.launch { snackbar.showSnackbar("Cópia salva na pasta Pictures/Memory Gallery.") }
-                        })
-                    } else if (viewing != null) {
+                }
+                val items = flow.collectAsLazyPagingItems()
+                val gridState = key(filter, section) { rememberLazyGridState() }
+                LaunchedEffect(accessVersion) { if (accessVersion > 1) items.refresh() }
+
+                if (editing != null) {
+                    EditorScreen(editing!!, onCancel = { editing = null }, onSaved = {
+                        editing = null; viewing = null; viewingList = null; items.refresh()
+                        scope.launch { snackbar.showSnackbar("Cópia salva na pasta Pictures/Memory Gallery.") }
+                    })
+                } else if (viewing != null) {
+                    val currentList = viewingList
+                    if (currentList != null) {
+                        Viewer(currentList, viewing!!, onClose = { viewing = null; viewingList = null },
+                            isFavorite = { it.uri.toString() in favoriteUris }, onFavorite = {
+                                vm.toggleFavorite(it)
+                                if (section == Section.FAVORITES) { viewing = null; viewingList = null }
+                            }, onEdit = { editing = it })
+                    } else {
                         Viewer(items, viewing!!, onClose = { viewing = null },
                             isFavorite = { it.uri.toString() in favoriteUris }, onFavorite = {
                                 vm.toggleFavorite(it)
                                 if (section == Section.FAVORITES) viewing = null
                             }, onEdit = { editing = it })
-                    } else {
+                    }
+                } else {
+                    val mediaPage = section == Section.IMAGES || section == Section.VIDEOS || section == Section.FAVORITES ||
+                        section == Section.RECENT || section == Section.SEARCH || (section == Section.ALBUMS && album != null)
+                    if (mediaPage) {
                         Column(Modifier.fillMaxSize()) {
                             if (selected.isNotEmpty()) SelectionHeader(selected.size) { selected.clear() }
                             if (section == Section.SEARCH && selected.isEmpty()) SearchControls(searchText, { searchText = it }, searchDay,
@@ -232,15 +255,29 @@ fun GalleryHome(accessVersion: Int, requestAccess: () -> Unit, openSettings: () 
                                     onSearch = if (section == Section.IMAGES) ({ navigate(Section.SEARCH) }) else null)
                             }
                         }
+                    } else when (section) {
+                        Section.ALBUMS -> AlbumGrid(albums, albumError, onCreate = { create = true },
+                            onRetry = { revision++ }, onOpen = { album = it })
+                        Section.SETTINGS -> SettingsPage(theme, setTheme, requestAccess, openSettings)
+                        Section.TRASH -> TrashPage(trashItems, trashSelected.keys, trashError, onRetry = { revision++ }) { item ->
+                            if (item.key in trashSelected) trashSelected.remove(item.key) else trashSelected[item.key] = item
+                        }
+                        Section.SUGGESTIONS -> SuggestionsPage(
+                            data = suggestionsData,
+                            isLoading = suggestionsLoading,
+                            selectedKeys = selected.keys.toSet(),
+                            onSelect = { item ->
+                                val key = item.uri.toString()
+                                if (key in selected) selected.remove(key) else selected[key] = item
+                            },
+                            onOpenItems = { list, index ->
+                                viewingList = list
+                                viewing = index
+                            },
+                            onRefresh = { revision++ }
+                        )
+                        else -> UnavailablePage(section.label)
                     }
-                } else when (section) {
-                    Section.ALBUMS -> AlbumGrid(albums, albumError, onCreate = { create = true },
-                        onRetry = { revision++ }, onOpen = { album = it })
-                    Section.SETTINGS -> SettingsPage(theme, setTheme, requestAccess, openSettings)
-                    Section.TRASH -> TrashPage(trashItems, trashSelected.keys, trashError, onRetry = { revision++ }) { item ->
-                        if (item.key in trashSelected) trashSelected.remove(item.key) else trashSelected[item.key] = item
-                    }
-                    else -> UnavailablePage(section.label)
                 }
             }
             if (viewing == null) {
@@ -254,10 +291,7 @@ fun GalleryHome(accessVersion: Int, requestAccess: () -> Unit, openSettings: () 
                             selected.clear()
                         },
                         onTrash = {
-                            if (!busy) {
-                                if (Build.VERSION.SDK_INT >= 30) executeTrash(TrashAction.TRASH)
-                                else confirmAction = TrashAction.TRASH
-                            }
+                            if (!busy) confirmAction = TrashAction.TRASH
                         },
                         onCopy = { moveOperation = false; transfer = false },
                         onMove = { moveOperation = true; transfer = true }
@@ -282,21 +316,30 @@ fun GalleryHome(accessVersion: Int, requestAccess: () -> Unit, openSettings: () 
     }
     confirmAction?.let { action ->
         val count = if (action == TrashAction.TRASH) selected.size else trashSelected.size
-        val itemText = if (count == 1) "1 item" else "$count itens"
+        val media = if (action == TrashAction.TRASH) selected.values.toList() else trashSelected.values.map { it.media }
+        val itemText = when {
+            media.all { !it.isVideo } -> if (count == 1) "1 imagem" else "$count imagens"
+            media.all { it.isVideo } -> if (count == 1) "1 vídeo" else "$count vídeos"
+            else -> "$count itens"
+        }
         GalleryBottomDialog(onDismiss = { confirmAction = null }) {
             Text(when (action) {
                 TrashAction.DELETE -> "Excluir $itemText definitivamente?"
                 else -> "Mover $itemText para a Lixeira?"
-            }, style = MaterialTheme.typography.titleLarge)
-            Spacer(Modifier.height(8.dp))
-            Text(if (action == TrashAction.DELETE) "Esta ação não pode ser desfeita."
-                else "Os itens podem ser restaurados por até 30 dias.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }, style = MaterialTheme.typography.bodyLarge)
+            if (action == TrashAction.DELETE) {
+                Spacer(Modifier.height(8.dp))
+                Text("Esta ação não pode ser desfeita.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             Spacer(Modifier.height(16.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { confirmAction = null }) { Text("Cancelar") }
-                Spacer(Modifier.width(8.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = { confirmAction = null }) {
+                    Text("Cancelar", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold)
+                }
+                VerticalDivider(Modifier.height(24.dp), color = MaterialTheme.colorScheme.outlineVariant)
                 TextButton(onClick = { confirmAction = null; executeTrash(action) }) {
-                    Text(if (action == TrashAction.DELETE) "Excluir de vez" else "Mover para a Lixeira")
+                    Text(if (action == TrashAction.DELETE) "Excluir de vez" else "Mover para a Lixeira",
+                        color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -324,7 +367,7 @@ fun GalleryHome(accessVersion: Int, requestAccess: () -> Unit, openSettings: () 
                     row.forEach { option ->
                         Row(Modifier.weight(1f).padding(4.dp).clip(RoundedCornerShape(16.dp)).clickable { navigate(option) }
                             .padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            val tone = lumeIconColor(option.glyph)
+                            val tone = memoryGalleryIconColor(option.glyph)
                             Box(Modifier.size(40.dp).background(tone.copy(alpha = .12f), RoundedCornerShape(12.dp)),
                                 contentAlignment = Alignment.Center) {
                                 GalleryGlyph(option.glyph, tone, Modifier.size(24.dp))
@@ -402,7 +445,7 @@ private fun BottomNavigation(section: Section, onSection: (Section) -> Unit, onM
             (primarySections.map { Triple(it.label, it.glyph, it == section) } +
                 Triple("Menu", "menu", section !in primarySections)).forEach { (label, glyph, active) ->
                 val item = primarySections.firstOrNull { it.label == label }
-                val tone = lumeIconColor(glyph)
+                val tone = memoryGalleryIconColor(glyph)
                 Column(Modifier.weight(1f).fillMaxHeight().clickable {
                     if (item == null) onMenu() else onSection(item)
                 },
@@ -429,7 +472,7 @@ private fun AlbumGrid(albums: List<GalleryAlbum>, error: Boolean, onCreate: () -
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Text("Álbuns", Modifier.weight(1f), style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
-            IconButton(onClick = onCreate) { Icon(Icons.Default.Add, "Criar álbum", tint = lumeIconColor("albums")) }
+            IconButton(onClick = onCreate) { Icon(Icons.Default.Add, "Criar álbum", tint = memoryGalleryIconColor("albums")) }
         }
         if (error) {
             TextButton(onClick = onRetry) { Text("Falha ao carregar. Tentar novamente") }
@@ -444,7 +487,7 @@ private fun AlbumGrid(albums: List<GalleryAlbum>, error: Boolean, onCreate: () -
                         val cover = album.cover
                         Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(16.dp))
                             .background(MaterialTheme.colorScheme.secondaryContainer), contentAlignment = Alignment.Center) {
-                            if (cover == null) GalleryGlyph("albums", lumeIconColor("albums"), Modifier.size(40.dp))
+                            if (cover == null) GalleryGlyph("albums", memoryGalleryIconColor("albums"), Modifier.size(40.dp))
                             else {
                                 val context = LocalContext.current
                                 val request = remember(cover.uri) {
@@ -492,7 +535,7 @@ private fun CreateAlbumDialog(volumes: List<String>, onDismiss: () -> Unit, onCr
 
 @Composable
 private fun SettingsPage(theme: String, setTheme: (String) -> Unit, requestAccess: () -> Unit, openSettings: () -> Unit) {
-    Column(Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Configurações", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
         Text("Tema", style = MaterialTheme.typography.titleMedium)
         Text("Escolha a aparência da galeria.", color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -505,6 +548,7 @@ private fun SettingsPage(theme: String, setTheme: (String) -> Unit, requestAcces
         }
         Text("Acesso às mídias", style = MaterialTheme.typography.titleMedium)
         TextButton(onClick = requestAccess) { Text("Gerenciar acesso") }
+        ManageMediaSetting()
         TextButton(onClick = openSettings) { Text("Configurações do aplicativo") }
     }
 }
@@ -519,7 +563,7 @@ private fun UnavailablePage(title: String) {
 }
 
 @Composable
-private fun GalleryGlyph(name: String, color: Color, modifier: Modifier = Modifier) {
+internal fun GalleryGlyph(name: String, color: Color, modifier: Modifier = Modifier) {
     Canvas(modifier) {
         withTransform({ scale(size.width / 24f, size.height / 24f, Offset.Zero) }) {
             val stroke = Stroke(width = 1.8f, cap = StrokeCap.Round, join = StrokeJoin.Round)

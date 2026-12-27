@@ -1,4 +1,4 @@
-package br.com.lumegaleria.ui
+package br.com.memorygallery.ui
 
 import android.content.ClipData
 import android.content.Context
@@ -12,8 +12,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import br.com.lumegaleria.media.GalleryItem
-import br.com.lumegaleria.media.TrashItem
+import br.com.memorygallery.media.GalleryItem
+import br.com.memorygallery.media.TrashItem
 
 @Composable
 internal fun TrashPage(items: List<TrashItem>, selected: Set<String>, error: Boolean,

@@ -1,4 +1,4 @@
-package br.com.lumegaleria.viewmodel
+package br.com.memorygallery.viewmodel
 
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
@@ -7,11 +7,11 @@ import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.cachedIn
 import androidx.paging.map
-import br.com.lumegaleria.data.FavoriteEntity
-import br.com.lumegaleria.data.FavoritesDatabase
-import br.com.lumegaleria.media.GalleryItem
-import br.com.lumegaleria.media.MediaRepository
-import br.com.lumegaleria.media.MediaFilter
+import br.com.memorygallery.data.FavoriteEntity
+import br.com.memorygallery.data.FavoritesDatabase
+import br.com.memorygallery.media.GalleryItem
+import br.com.memorygallery.media.MediaRepository
+import br.com.memorygallery.media.MediaFilter
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 

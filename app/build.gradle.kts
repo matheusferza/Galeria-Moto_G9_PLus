@@ -13,14 +13,14 @@ val signingProperties = Properties().apply {
 }
 
 android {
-    namespace = "br.com.lumegaleria"
+    namespace = "br.com.memorygallery"
     compileSdk = 36
     defaultConfig {
         applicationId = "br.com.lumegaleria"
         minSdk = 29
         targetSdk = 35
-        versionCode = 11
-        versionName = "1.3.0"
+        versionCode = 13
+        versionName = "1.4.0"
     }
     signingConfigs {
         if (signingPropertiesFile.exists()) {

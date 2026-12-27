@@ -25,6 +25,8 @@ Sugestões, Localizações e Álbuns compartilhados aparecem no menu como opçõ
 
 O aplicativo funciona offline, sem anúncios, rastreamento ou permissão de internet. O acesso às mídias usa o MediaStore. No Android 11, operações sobre arquivos de outros aplicativos podem exigir confirmação do sistema. A seleção múltipla permite agrupar a operação.
 
+No Android 12 ou superior, **Configurações → Gerenciamento de mídias** abre o acesso especial do sistema. Quando concedido, ele permite ao Android dispensar confirmações próprias ao mover mídias para a Lixeira ou excluí-las. A confirmação da galeria continua disponível. O acesso pode ser revogado nas configurações do Android.
+
 ## Tecnologias
 
 Kotlin, Jetpack Compose, Material 3, MVVM, MediaStore, Coil, Media3, Room e Paging 3. Compatível com Android 10 ou superior.
@@ -49,9 +51,9 @@ O APK fica em `app/build/outputs/apk/release/app-release.apk`. Guarde a chave de
 
 ## Estrutura
 
-- `app/src/main/java/br/com/lumegaleria/ui` — telas e componentes Compose.
-- `app/src/main/java/br/com/lumegaleria/media` — acesso e operações sobre mídias.
-- `app/src/main/java/br/com/lumegaleria/data` — persistência de favoritos.
-- `app/src/main/java/br/com/lumegaleria/viewmodel` — estado e paginação.
+- `app/src/main/java/br/com/memorygallery/ui` — telas e componentes Compose.
+- `app/src/main/java/br/com/memorygallery/media` — acesso e operações sobre mídias.
+- `app/src/main/java/br/com/memorygallery/data` — persistência de favoritos.
+- `app/src/main/java/br/com/memorygallery/viewmodel` — estado e paginação.
 - `design` — imagem original do ícone.
 - `tools` — script para gerar os ícones do launcher.

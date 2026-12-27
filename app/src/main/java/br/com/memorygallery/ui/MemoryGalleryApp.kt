@@ -1,7 +1,7 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class,
     androidx.compose.foundation.ExperimentalFoundationApi::class)
 
-package br.com.lumegaleria.ui
+package br.com.memorygallery.ui
 
 import android.content.pm.ActivityInfo
 import androidx.activity.compose.BackHandler
@@ -60,8 +60,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.paging.LoadState
 import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.collectAsLazyPagingItems
-import br.com.lumegaleria.media.GalleryItem
-import br.com.lumegaleria.viewmodel.GalleryViewModel
+import br.com.memorygallery.media.GalleryItem
+import br.com.memorygallery.viewmodel.GalleryViewModel
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.decode.VideoFrameDecoder
@@ -81,7 +81,7 @@ private val Dark = darkColorScheme(primary = Color(0xFFC6BFFF), background = Col
     surface = Color(0xFF14131A), tertiary = Color(0xFF65DAD3))
 
 @Composable
-fun LumeApp(access: Boolean, accessVersion: Int, requestAccess: () -> Unit, openSettings: () -> Unit) {
+fun MemoryGalleryApp(access: Boolean, accessVersion: Int, requestAccess: () -> Unit, openSettings: () -> Unit) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("appearance", 0) }
     var theme by remember { mutableStateOf(prefs.getString("theme", "Sistema") ?: "Sistema") }
@@ -158,7 +158,7 @@ internal fun PhotoGrid(items: LazyPagingItems<GalleryItem>, gridState: androidx.
             if (onBack != null) IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, "Voltar") }
             Text(title, Modifier.weight(1f), style = if (compact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineLarge,
                 fontWeight = FontWeight.Bold)
-            if (onSearch != null) IconButton(onClick = onSearch) { Icon(Icons.Default.Search, "Buscar", tint = lumeIconColor("search")) }
+            if (onSearch != null) IconButton(onClick = onSearch) { Icon(Icons.Default.Search, "Buscar", tint = memoryGalleryIconColor("search")) }
         }
         when {
             items.loadState.refresh is LoadState.Loading && items.itemCount == 0 ->
@@ -231,7 +231,7 @@ internal fun PhotoGrid(items: LazyPagingItems<GalleryItem>, gridState: androidx.
                         if (onBack != null) IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, "Voltar") }
                         Text(title, Modifier.weight(1f), style = MaterialTheme.typography.headlineLarge,
                             fontWeight = FontWeight.Bold)
-                        if (onSearch != null) IconButton(onClick = onSearch) { Icon(Icons.Default.Search, "Buscar", tint = lumeIconColor("search")) }
+                        if (onSearch != null) IconButton(onClick = onSearch) { Icon(Icons.Default.Search, "Buscar", tint = memoryGalleryIconColor("search")) }
                     }
                 }
                 items(entries.size, key = { pos ->
@@ -343,6 +343,82 @@ internal fun Viewer(items: LazyPagingItems<GalleryItem>, initial: Int, onClose: 
         }) {
         HorizontalPager(state = pager, modifier = Modifier.fillMaxSize(), userScrollEnabled = !zoomed) { page ->
             val item = if (page < items.itemCount) items[page] else null
+            if (item != null) {
+                if (item.isVideo) {
+                    if (page == pager.currentPage) VideoPlayer(item, onRotate = {
+                        activity.requestedOrientation = if (activity.requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE)
+                            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                    })
+                } else ZoomImage(item, onZoom = { if (page == pager.currentPage) zoomed = it })
+            }
+        }
+        Row(Modifier.fillMaxWidth().align(Alignment.TopCenter).background(Color.Black.copy(alpha = .45f))
+            .displayCutoutPadding().padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onClose) { Icon(Icons.Default.ArrowBack, "Voltar", tint = Color.White) }
+            Text(current?.name ?: "", Modifier.weight(1f), color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (current != null) {
+                if (!current.isVideo) IconButton(onClick = { onEdit(current) }) {
+                    Icon(Icons.Default.Edit, "Editar imagem", tint = Color(0xFFFFC36B))
+                }
+                val favorite = isFavorite(current)
+                IconButton(onClick = { onFavorite(current) }) {
+                    Icon(if (favorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                        if (favorite) "Remover dos favoritos" else "Adicionar aos favoritos",
+                        tint = if (favorite) Color(0xFFFF78A0) else Color(0xFFFFA9C1))
+                }
+            }
+            IconButton(onClick = { details = true }) { Icon(Icons.Default.Info, "Detalhes", tint = Color(0xFF9DCEFF)) }
+        }
+    }
+    if (details && current != null) {
+        AlertDialog(onDismissRequest = { details = false }, title = { Text("Detalhes") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(current.name)
+                    Text("Data: ${dayLabel(current.dateMillis)}")
+                    Text("Tamanho: ${android.text.format.Formatter.formatFileSize(activity, current.size)}")
+                    Text("Resolução: ${current.width} × ${current.height}")
+                    Text("Pasta: ${current.relativePath.ifEmpty { "Indisponível" }}")
+                }
+            }, confirmButton = { TextButton(onClick = { details = false }) { Text("Fechar") } })
+    }
+}
+
+@Composable
+internal fun Viewer(items: List<GalleryItem>, initial: Int, onClose: () -> Unit,
+    isFavorite: (GalleryItem) -> Boolean, onFavorite: (GalleryItem) -> Unit, onEdit: (GalleryItem) -> Unit) {
+    val activity = LocalActivity.current ?: return
+    DisposableEffect(activity) {
+        val controller = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.hide(WindowInsetsCompat.Type.systemBars())
+        onDispose {
+            controller.show(WindowInsetsCompat.Type.systemBars())
+            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+    }
+    BackHandler(onBack = onClose)
+    val pager = rememberPagerState(initialPage = initial.coerceIn(0, (items.size - 1).coerceAtLeast(0))) { items.size }
+    var zoomed by remember { mutableStateOf(false) }
+    var details by remember { mutableStateOf(false) }
+    LaunchedEffect(pager.currentPage) { zoomed = false }
+    val current = items.getOrNull(pager.currentPage)
+    Box(Modifier.fillMaxSize().background(Color.Black)
+        .pointerInput(Unit) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                var vertical = 0f
+                do {
+                    val event = awaitPointerEvent(PointerEventPass.Final)
+                    if (event.changes.size == 1 && !event.changes[0].isConsumed) {
+                        vertical += event.changes[0].position.y - event.changes[0].previousPosition.y
+                    } else if (event.changes.size > 1) vertical = 0f
+                } while (event.changes.any { it.pressed })
+                if (vertical < -80.dp.toPx()) details = true
+            }
+        }) {
+        HorizontalPager(state = pager, modifier = Modifier.fillMaxSize(), userScrollEnabled = !zoomed) { page ->
+            val item = items.getOrNull(page)
             if (item != null) {
                 if (item.isVideo) {
                     if (page == pager.currentPage) VideoPlayer(item, onRotate = {

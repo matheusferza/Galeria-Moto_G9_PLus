@@ -1,4 +1,4 @@
-package br.com.lumegaleria.media
+package br.com.memorygallery.media
 
 import android.content.ContentUris
 import android.content.Context

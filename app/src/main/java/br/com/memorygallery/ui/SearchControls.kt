@@ -1,6 +1,6 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 
-package br.com.lumegaleria.ui
+package br.com.memorygallery.ui
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
@@ -18,7 +18,7 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
-import br.com.lumegaleria.media.pickerDateToLocalRange
+import br.com.memorygallery.media.pickerDateToLocalRange
 
 @Composable
 internal fun SearchControls(query: String, onQuery: (String) -> Unit, day: Pair<Long, Long>?,

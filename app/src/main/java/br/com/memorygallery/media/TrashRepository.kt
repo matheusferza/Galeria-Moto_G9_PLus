@@ -1,4 +1,4 @@
-package br.com.lumegaleria.media
+package br.com.memorygallery.media
 
 import android.app.RecoverableSecurityException
 import android.content.ContentValues

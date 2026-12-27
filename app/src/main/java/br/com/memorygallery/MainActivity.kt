@@ -1,4 +1,4 @@
-package br.com.lumegaleria
+package br.com.memorygallery
 
 import android.Manifest
 import android.os.Build
@@ -10,7 +10,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import br.com.lumegaleria.ui.LumeApp
+import br.com.memorygallery.ui.MemoryGalleryApp
 
 class MainActivity : ComponentActivity() {
     private var access by mutableStateOf(false)
@@ -25,7 +25,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         updateAccess()
         setContent {
-            LumeApp(access = access, accessVersion = accessVersion, requestAccess = {
+            MemoryGalleryApp(access = access, accessVersion = accessVersion, requestAccess = {
                 permissions.launch(requiredPermissions())
             }, openSettings = {
                 startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,

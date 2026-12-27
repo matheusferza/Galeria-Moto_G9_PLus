@@ -1,4 +1,4 @@
-package br.com.lumegaleria.ui
+package br.com.memorygallery.ui
 
 import android.view.Gravity
 import androidx.compose.foundation.clickable
@@ -41,10 +41,10 @@ internal fun SelectionActions(favoriteLabel: String, onShare: () -> Unit, onFavo
                 Icon(Icons.Default.Share, null, Modifier.size(24.dp))
             }
             SelectionButton(favoriteLabel, Modifier.weight(1f), onFavorite) {
-                Icon(Icons.Default.Favorite, null, Modifier.size(24.dp), tint = lumeIconColor("heart"))
+                Icon(Icons.Default.Favorite, null, Modifier.size(24.dp), tint = memoryGalleryIconColor("heart"))
             }
             SelectionButton("Excluir", Modifier.weight(1f), onTrash) {
-                Icon(Icons.Default.Delete, null, Modifier.size(24.dp), tint = lumeIconColor("trash"))
+                Icon(Icons.Default.Delete, null, Modifier.size(24.dp), tint = memoryGalleryIconColor("trash"))
             }
             Box(Modifier.weight(1f)) {
                 SelectionButton("Mais", Modifier.fillMaxWidth(), { more = true }) {

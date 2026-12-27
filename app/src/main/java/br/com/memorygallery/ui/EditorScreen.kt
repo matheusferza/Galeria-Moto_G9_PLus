@@ -1,4 +1,4 @@
-package br.com.lumegaleria.ui
+package br.com.memorygallery.ui
 
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
@@ -26,10 +26,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import br.com.lumegaleria.media.CropBounds
-import br.com.lumegaleria.media.GalleryItem
-import br.com.lumegaleria.media.ImageEditor
-import br.com.lumegaleria.media.ImageEdits
+import br.com.memorygallery.media.CropBounds
+import br.com.memorygallery.media.GalleryItem
+import br.com.memorygallery.media.ImageEditor
+import br.com.memorygallery.media.ImageEdits
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch

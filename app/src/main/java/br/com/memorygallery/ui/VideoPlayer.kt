@@ -1,4 +1,4 @@
-package br.com.lumegaleria.ui
+package br.com.memorygallery.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -17,7 +17,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.MediaItem
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
-import br.com.lumegaleria.media.GalleryItem
+import br.com.memorygallery.media.GalleryItem
 
 @Composable
 fun VideoPlayer(item: GalleryItem, onRotate: () -> Unit) {

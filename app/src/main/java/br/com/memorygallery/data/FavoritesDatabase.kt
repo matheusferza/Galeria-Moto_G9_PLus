@@ -1,10 +1,10 @@
-package br.com.lumegaleria.data
+package br.com.memorygallery.data
 
 import android.content.Context
 import android.net.Uri
 import androidx.paging.PagingSource
 import androidx.room.*
-import br.com.lumegaleria.media.GalleryItem
+import br.com.memorygallery.media.GalleryItem
 import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "favorites")
